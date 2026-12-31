@@ -211,12 +211,14 @@ uv run python scripts/run_sync.py
 make sync
 ```
 
-The sync runs four pipelines in order:
+The sync runs these pipelines in order:
 
 1. **Exercises** — fetches new workouts via transaction lifecycle, normalizes to `ActivitySession`, stores in DuckDB
 2. **Sleep** — fetches all available nights, normalizes to `SleepSession` + `SleepMetrics`, stores in DuckDB
 3. **Nightly Recharge** — fetches ANS recovery data, normalizes to `RecoveryMetrics`, stores in DuckDB
-4. **Activity summaries** — fetches daily step/calorie totals via transaction lifecycle
+4. **Skin temperature** — fetches nightly skin temperature and its deviation from baseline, and adds them to the recovery records
+5. **Activity summaries** — fetches daily step/calorie totals via transaction lifecycle
+6. **Cardio load** — fetches Polar's daily cardio load, strain and tolerance. Days without a recorded workout are scored for strain from the daily load
 
 Each pipeline is independent: a failure in one does not stop the others. Errors are logged and reported at the end. The sync exits with code 1 if any error occurred, so it integrates cleanly with cron or CI.
 
@@ -224,7 +226,21 @@ Each pipeline is independent: a failure in one does not stop the others. Errors 
 
 ### Re-syncing
 
-The sync is idempotent. Running it multiple times is safe — all repository writes use `ON CONFLICT DO UPDATE` (upsert semantics). Sleep and nightly recharge endpoints always return the full history, so previously synced records are refreshed.
+The sync is idempotent. Running it multiple times is safe — all repository writes use `ON CONFLICT DO UPDATE` (upsert semantics). Polar's list endpoints only return the last 28 days, so those records are refreshed on every run; older days are fetched only when missing.
+
+### Older data
+
+Days missed since the last sync are caught up automatically (up to 365 days back). To fetch from a specific date:
+
+```bash
+uv run python scripts/run_sync.py --since 2026-04-12
+# or:
+make sync SINCE=2026-04-12
+```
+
+The dashboard sidebar has the same option under **Sync older data**, and the `sync_and_analyze` MCP tool takes `start_date`. Sleep, nightly recharge, cardio load and skin temperature are available for older dates. **Individual workouts are only available for the last 30 days** — older ones cannot be recovered through this API.
+
+Older sleep and recharge days cost one request per night. If Polar's rate limit is reached, the sync keeps what it stored and says when to run it again; repeating the same command continues where it stopped.
 
 ---
 
@@ -253,7 +269,7 @@ uv run python -m polar_mcp.server
 
 | Tool | Parameters | Description |
 |---|---|---|
-| `sync_and_analyze` | `analytics_days` (default 90) | Fetch the latest data from Polar AccessLink then immediately score the readiness analytics pipeline. Returns sync counts and scored-day counts in one response. Use this as the standard refresh action before querying any metric tools. |
+| `sync_and_analyze` | `analytics_days` (default 90), `start_date` (optional, YYYY-MM-DD) | Fetch the latest data from Polar AccessLink then immediately score the readiness analytics pipeline. Returns sync counts and scored-day counts in one response. Use this as the standard refresh action before querying any metric tools. |
 
 ### Usage from n8n (HTTP Request node)
 

@@ -243,20 +243,27 @@ class ReadinessPipeline:
         scored_strain: dict[date, StrainMetrics],
         cardio_load_by_date: dict[date, dict] | None = None,
     ) -> DayReadiness:
-        """Score training strain for day.date and persist."""
+        """Score training strain for day.date and persist.
+
+        Workouts take priority; without any, Polar's daily cardio load is used.
+        Days with neither get no strain record.
+        """
         sessions_today = self._activity_repo.list_by_date_range(
             self._user_id, day.date, day.date
         )
+        cl_rec = (cardio_load_by_date or {}).get(day.date)
 
+        daily_load: float | None = None
         if not sessions_today:
-            return day
+            daily_load = cl_rec["cardio_load"] if cl_rec else None
+            if not daily_load or daily_load <= 0:
+                return day
 
         # Build daily load history up to (not including) today
         history_dates = sorted(d for d in load_by_date if d < day.date)
         load_history: list[float | None] = [load_by_date.get(d) for d in history_dates]
 
         # Use Polar's server-side rolling loads when available for this date
-        cl_rec = (cardio_load_by_date or {}).get(day.date)
         polar_strain = cl_rec["strain"] if cl_rec else None
         polar_tolerance = cl_rec["tolerance"] if cl_rec else None
 
@@ -264,6 +271,7 @@ class ReadinessPipeline:
             metrics = self._strain_scorer.score(
                 day.date, sessions_today, load_history, self._provider,
                 polar_strain=polar_strain, polar_tolerance=polar_tolerance,
+                daily_load=daily_load, user_id=self._user_id,
             )
             self._strain_metrics_repo.upsert(metrics)
             return DayReadiness(

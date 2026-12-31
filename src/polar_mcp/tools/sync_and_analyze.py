@@ -33,6 +33,7 @@ class SyncAndAnalyzeOutput(BaseModel):
     recharge_nights_synced: int
     activity_days_synced: int
     cardio_load_days_synced: int
+    skin_temperature_nights_synced: int = 0
     # Analytics window
     analytics_start: date
     analytics_end: date
@@ -49,6 +50,7 @@ class SyncAndAnalyzeOutput(BaseModel):
 def run_sync_and_analyze(
     analytics_days: int = 90,
     conn: duckdb.DuckDBPyConnection | None = None,
+    since: date | None = None,
 ) -> SyncAndAnalyzeOutput:
     """Sync Polar AccessLink data then run the readiness analytics pipeline.
 
@@ -60,9 +62,12 @@ def run_sync_and_analyze(
     Args:
         analytics_days: Number of trailing days to score (default 90).
         conn: Optional existing DuckDB connection to reuse.
+        since: Oldest date to fetch; None catches up automatically. Scoring
+            also starts there when it is older than ``analytics_days``.
 
     Raises:
         RuntimeError: token missing / corrupt, credentials missing, DB locked.
+        ValueError: ``since`` is in the future.
     """
     settings = get_settings()
     settings.polar.require_credentials()
@@ -109,11 +114,13 @@ def run_sync_and_analyze(
         recovery_repo=DuckDBRecoveryMetricsRepository(conn),
         cardio_load_repo=DuckDBCardioLoadRepository(conn),
     )
-    sync_result = orchestrator.sync_all()
+    sync_result = orchestrator.sync_all(since=since)
 
     # --- Phase 2: analytics ---
     analytics_end = date.today()
-    analytics_start = analytics_end - timedelta(days=analytics_days)
+    analytics_start = min(
+        analytics_end - timedelta(days=analytics_days), sync_result.start_date
+    )
 
     pipeline = ReadinessPipeline(
         user_id=user_id,
@@ -133,6 +140,7 @@ def run_sync_and_analyze(
         recharge_nights_synced=sync_result.recharge_nights_synced,
         activity_days_synced=sync_result.activity_days_synced,
         cardio_load_days_synced=sync_result.cardio_load_days_synced,
+        skin_temperature_nights_synced=sync_result.skin_temperature_nights_synced,
         analytics_start=analytics_start,
         analytics_end=analytics_end,
         days_processed=len(pipeline_results),

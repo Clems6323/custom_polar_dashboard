@@ -78,6 +78,13 @@ class RecoveryMetricsRepository(Protocol):
     """Persistence interface for daily RecoveryMetrics."""
 
     def upsert(self, metrics: RecoveryMetrics) -> None: ...
+    def set_skin_temperature(
+        self,
+        user_id: str,
+        record_date: date,
+        temperature_celsius: float | None,
+        deviation_celsius: float | None,
+    ) -> bool: ...
     def get(self, user_id: str, record_date: date) -> RecoveryMetrics | None: ...
 
     def list_by_date_range(

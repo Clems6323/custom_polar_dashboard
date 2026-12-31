@@ -103,12 +103,15 @@ ProgressCallback = Callable[[str], None]
 def run_full_sync(
     progress_callback: ProgressCallback | None = None,
     analytics_days: int = 90,
+    since: date | None = None,
 ) -> dict:
     """Run a full Polar data sync followed by the analytics pipeline.
 
     Args:
         progress_callback: Optional callable(str) for step-by-step status.
         analytics_days:    How many days of history to (re)score.
+        since:             Oldest date to fetch; None catches up automatically.
+                           Scoring also starts there when it is older.
 
     Returns:
         A dict summarising what was synced and scored.
@@ -188,17 +191,18 @@ def run_full_sync(
         recovery_repo=DuckDBRecoveryMetricsRepository(conn),
         cardio_load_repo=DuckDBCardioLoadRepository(conn),
     )
-    sync_result = orchestrator.sync_all()
+    sync_result = orchestrator.sync_all(since=since)
     _log(
         f"Polar sync done — {sync_result.exercises_synced} workouts, "
         f"{sync_result.sleep_nights_synced} sleep nights, "
+        f"{sync_result.skin_temperature_nights_synced} skin-temperature nights, "
         f"{sync_result.cardio_load_days_synced} cardio-load days"
     )
 
     # --- Analytics ---
     _log("Running analytics pipeline…")
     end = date.today()
-    start = end - timedelta(days=analytics_days)
+    start = min(end - timedelta(days=analytics_days), sync_result.start_date)
 
     pipeline = ReadinessPipeline(
         user_id=canonical_user_id,
@@ -227,11 +231,17 @@ def run_full_sync(
         "sleep_nights": sync_result.sleep_nights_synced,
         "recharge_nights": sync_result.recharge_nights_synced,
         "cardio_load_days": sync_result.cardio_load_days_synced,
+        "skin_temperature_nights": sync_result.skin_temperature_nights_synced,
         "scored_sleep": scored_sleep,
         "scored_strain": scored_strain,
         "scored_recovery": scored_recovery,
         "errors": total_errors,
-        "sync_errors": sync_result.errors[:5],
+        # The last entry is kept too: it is where a rate-limit stop is reported
+        "sync_errors": (
+            sync_result.errors
+            if len(sync_result.errors) <= 5
+            else [*sync_result.errors[:4], sync_result.errors[-1]]
+        ),
     }
     _save_last_sync(info)
     return info

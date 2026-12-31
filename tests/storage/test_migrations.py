@@ -38,7 +38,7 @@ class TestRunMigrations:
             "SELECT COUNT(*) FROM _schema_migrations"
         ).fetchone()[0]
         # Each migration recorded exactly once
-        assert count == 6  # one row per migration
+        assert count == 7  # one row per migration
 
     def test_migration_ids_recorded(self, fresh_db: duckdb.DuckDBPyConnection) -> None:
         run_migrations(fresh_db)

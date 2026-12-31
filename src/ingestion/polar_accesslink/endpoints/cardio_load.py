@@ -1,7 +1,8 @@
 """Polar AccessLink cardio load endpoint.
 
 URL pattern (user identified by Bearer token):
-  GET /v3/users/cardio-load  → list of daily cardio load records
+  GET /v3/users/cardio-load                   → list of daily cardio load records
+  GET /v3/users/cardio-load/date?from=&to=    → same records for at most 28 days
 
 Each record carries:
   cardio-load  — daily cardio load for that date
@@ -12,6 +13,7 @@ Each record carries:
 from __future__ import annotations
 
 import logging
+from datetime import date
 
 import httpx
 
@@ -54,3 +56,20 @@ class CardioLoadEndpoint:
             records = PolarCardioLoadResponse(**data).cardio_load
         logger.info("Cardio load data available for %d days", len(records))
         return records
+
+    def list_range(self, start: date, end: date) -> list[PolarCardioLoadRecord]:
+        """Return daily records for [start, end] (at most 28 days inclusive)."""
+        try:
+            data = self._client.get(
+                "/users/cardio-load/date",
+                params={"from": start.isoformat(), "to": end.isoformat()},
+            )
+        except Exception as exc:
+            if _is_404(exc):
+                return []
+            raise
+        if data is None:
+            return []
+        if isinstance(data, list):
+            return [PolarCardioLoadRecord(**item) for item in data]
+        return PolarCardioLoadResponse(**data).cardio_load

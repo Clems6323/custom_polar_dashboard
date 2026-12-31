@@ -45,7 +45,7 @@ def render(user_id: str, start: date, end: date) -> None:
     latest = records[-1]
     st.caption(
         f"Latest day: {latest.record_date.strftime('%A, %B %d %Y')} · "
-        f"{len(records)} days with sessions in range"
+        f"{len(records)} days with training load in range"
     )
 
     # --- Latest day spotlight ----------------------------------------
@@ -64,7 +64,8 @@ def render(user_id: str, start: date, end: date) -> None:
             muscle = f"{latest.muscle_load:.0f}" if latest.muscle_load else "—"
             mini_metric("Muscle load", muscle)
         with c3:
-            mini_metric("Sessions", str(latest.session_count))
+            # No sessions means the score came from Polar's daily total
+            mini_metric("Sessions", str(latest.session_count or "—"))
 
         acwr_badge(latest.acwr)
 
@@ -112,9 +113,9 @@ def render(user_id: str, start: date, end: date) -> None:
             rows.append({
                 "Date": r.record_date,
                 "Strain": round(r.strain_score, 1),
-                "Cardio load": round(r.cardio_load, 1) if r.cardio_load else "—",
-                "Muscle load": round(r.muscle_load, 1) if r.muscle_load else "—",
+                "Cardio load": f"{r.cardio_load:.1f}" if r.cardio_load else "—",
+                "Muscle load": f"{r.muscle_load:.1f}" if r.muscle_load else "—",
                 "ACWR": f"{r.acwr:.2f}" if r.acwr else "—",
-                "Sessions": r.session_count,
+                "Sessions": str(r.session_count or "—"),
             })
         st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)

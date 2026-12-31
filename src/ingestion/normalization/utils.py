@@ -121,7 +121,7 @@ def local_to_utc(local_dt_str: str, utc_offset_minutes: int) -> datetime:
     Returns:
         UTC-aware ``datetime``.
     """
-    local_dt = _parse_polar_datetime(local_dt_str)
+    local_dt = parse_polar_datetime(local_dt_str)
     tz = timezone(timedelta(minutes=utc_offset_minutes))
     return local_dt.replace(tzinfo=tz).astimezone(UTC)
 
@@ -133,7 +133,7 @@ def utc_offset_minutes_from(dt_str: str) -> int | None:
     offset is unknown and the hour value stored as UTC is the device's local
     clock reading.
     """
-    dt = _parse_polar_datetime(dt_str)
+    dt = parse_polar_datetime(dt_str)
     if dt.tzinfo is None:
         return None
     offset = dt.utcoffset()
@@ -148,13 +148,13 @@ def parse_as_utc(dt_str: str) -> datetime:
     Handles both naive strings (treated as UTC) and strings with an embedded
     UTC offset (e.g. '2026-04-12T00:03:26+02:00'), converting to UTC.
     """
-    dt = _parse_polar_datetime(dt_str)
+    dt = parse_polar_datetime(dt_str)
     if dt.tzinfo is not None:
         return dt.astimezone(UTC)
     return dt.replace(tzinfo=UTC)
 
 
-def _parse_polar_datetime(dt_str: str) -> datetime:
+def parse_polar_datetime(dt_str: str) -> datetime:
     """Parse any ISO 8601 datetime variant returned by the Polar API.
 
     Uses datetime.fromisoformat (Python 3.11+) which handles optional

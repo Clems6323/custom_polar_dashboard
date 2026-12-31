@@ -22,7 +22,7 @@ def training_load_bar(records: list[StrainMetrics]) -> go.Figure:
         x=dates,
         y=loads,
         marker_color=colors,
-        customdata=[[r.strain_score, r.session_count] for r in records],
+        customdata=[[r.strain_score, r.session_count or "—"] for r in records],
         hovertemplate=(
             "<b>%{x}</b><br>"
             "Cardio load: %{y:.0f}<br>"

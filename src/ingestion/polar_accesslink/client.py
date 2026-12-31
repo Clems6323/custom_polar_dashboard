@@ -4,12 +4,14 @@ Wraps httpx with:
 - Bearer token injection from ``TokenStore``
 - Automatic token refresh on 401 (if a refresh token is available)
 - Exponential back-off retry on 5xx errors (via tenacity)
+- ``PolarRateLimitError`` on 429 (never retried here)
 - Structured logging of every request/response
 """
 
 from __future__ import annotations
 
 import logging
+import math
 from collections.abc import Callable
 from typing import Any
 
@@ -22,6 +24,41 @@ logger = logging.getLogger(__name__)
 
 _API_BASE = "https://www.polaraccesslink.com/v3"
 _MAX_RETRIES = 3
+
+
+class PolarRateLimitError(Exception):
+    """The AccessLink rate limit is exhausted (HTTP 429)."""
+
+    def __init__(self, retry_after_seconds: int | None = None) -> None:
+        self.retry_after_seconds = retry_after_seconds
+        wait = (
+            f"run again in {max(1, math.ceil(retry_after_seconds / 60))} min"
+            if retry_after_seconds is not None
+            else "run again later"
+        )
+        super().__init__(f"rate limit reached, {wait}")
+
+
+def _header_ints(headers: httpx.Headers, name: str) -> list[int]:
+    """Parse a header such as ``'520, 5100'``; empty list when missing or malformed."""
+    try:
+        return [int(part) for part in headers.get(name, "").split(",")]
+    except ValueError:
+        return []
+
+
+def _retry_after_seconds(headers: httpx.Headers) -> int | None:
+    """Seconds until the exhausted limit resets.
+
+    Each ``RateLimit-*`` header carries the 15-minute value, then the 24-hour one.
+    """
+    reset = _header_ints(headers, "ratelimit-reset")
+    if not reset:
+        return None
+    usage = _header_ints(headers, "ratelimit-usage")
+    limit = _header_ints(headers, "ratelimit-limit")
+    exhausted = [r for r, u, lim in zip(reset, usage, limit, strict=False) if u >= lim]
+    return max(exhausted) if exhausted else reset[0]
 
 
 def _is_server_error(exc: BaseException) -> bool:
@@ -96,6 +133,8 @@ class PolarClient:
                 logger.warning("401 — attempting token refresh")
                 self._refresh_token()
                 resp = client.request(method, url, headers=self._headers(), **kwargs)
+            if resp.status_code == 429:
+                raise PolarRateLimitError(_retry_after_seconds(resp.headers))
             resp.raise_for_status()
             logger.debug("%s %s → %d", method, url, resp.status_code)
             if resp.text:

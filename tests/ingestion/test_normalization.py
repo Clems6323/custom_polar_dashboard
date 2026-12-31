@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import datetime
 
+from itertools import pairwise
+
 import pytest
 
 from domain.models.enums import Provider, SleepStage, SportType
@@ -19,6 +21,7 @@ from ingestion.normalization.sleep import (
     _stage_stats_from_hypnogram,
     normalize_sleep,
 )
+from ingestion.normalization.skin_temperature import normalize_skin_temperature
 from ingestion.polar_accesslink.models import PolarActivitySummary
 from ingestion.normalization.utils import (
     local_to_utc,
@@ -31,6 +34,7 @@ from ingestion.polar_accesslink.models import (
     PolarHeartRateSummary,
     PolarHeartRateZone,
     PolarNightlyRecharge,
+    PolarSkinTemperature,
     PolarSleepData,
     PolarTrainingLoadPro,
 )
@@ -657,3 +661,100 @@ class TestExerciseMissingBranches:
         assert session.hr_zone_distribution is not None
         assert "1" not in session.hr_zone_distribution
         assert session.hr_zone_distribution["2"] == pytest.approx(300.0)
+
+
+# ---------------------------------------------------------------------------
+# Hypnogram map (stage changes)
+# ---------------------------------------------------------------------------
+
+
+def _night(hypnogram: dict[str, int], **extra: object) -> PolarSleepData:
+    return PolarSleepData(
+        date="2025-11-10",
+        sleep_start_time="2025-11-09T23:29:40.127+01:00",
+        sleep_end_time="2025-11-10T06:41:40.127+01:00",
+        hypnogram=hypnogram,
+        **extra,
+    )
+
+
+class TestHypnogramMap:
+    def test_crosses_midnight_clamps_and_merges(self) -> None:
+        session, _ = normalize_sleep(
+            _night({"23:29": 0, "23:30": 3, "23:41": 2, "00:25": 4, "06:38": 1, "06:42": 0}),
+            _USER,
+        )
+        intervals = session.stage_intervals
+        assert [iv.stage for iv in intervals] == [
+            SleepStage.AWAKE,
+            SleepStage.LIGHT,  # codes 3 and 2 merged
+            SleepStage.DEEP,
+            SleepStage.REM,  # final key is past the end and is dropped
+        ]
+        assert intervals[0].start_time == session.start_time
+        assert intervals[-1].end_time == session.end_time
+        assert intervals[1].duration_seconds == pytest.approx(55 * 60)
+        assert all(a.end_time == b.start_time for a, b in pairwise(intervals))
+
+    def test_first_key_after_midnight_for_a_start_before_it(self) -> None:
+        session, _ = normalize_sleep(
+            PolarSleepData(
+                date="2025-11-10",
+                sleep_start_time="2025-11-09T23:59:50+01:00",
+                sleep_end_time="2025-11-10T07:00:00+01:00",
+                hypnogram={"00:00": 4},
+            ),
+            _USER,
+        )
+        assert session.stage_intervals[0].duration_seconds == pytest.approx(7 * 3600)
+
+    def test_stats_come_from_the_map_without_api_durations(self) -> None:
+        session, metrics = normalize_sleep(_night({"23:29": 4, "02:41": 1}), _USER)
+        assert session.deep_sleep_seconds + session.rem_sleep_seconds == pytest.approx(
+            session.duration_seconds
+        )
+        assert metrics.deep_sleep_pct + metrics.rem_sleep_pct == pytest.approx(100.0)
+
+    def test_api_durations_still_win(self) -> None:
+        session, _ = normalize_sleep(_night({"23:29": 4}, deep_sleep=600, rem_sleep=300), _USER)
+        assert session.deep_sleep_seconds == pytest.approx(600)
+
+    def test_malformed_keys_keep_the_night(self) -> None:
+        session, _ = normalize_sleep(_night({"nope": 4}, deep_sleep=600), _USER)
+        assert session.stage_intervals == []
+        assert session.deep_sleep_seconds == pytest.approx(600)
+
+
+# ---------------------------------------------------------------------------
+# Skin temperature
+# ---------------------------------------------------------------------------
+
+
+def _skin(temperature: float | None, deviation: float | None):
+    return normalize_skin_temperature(
+        PolarSkinTemperature(
+            sleep_date="2025-11-10",
+            sleep_time_skin_temperature_celsius=temperature,
+            deviation_from_baseline_celsius=deviation,
+        )
+    )
+
+
+class TestSkinTemperature:
+    def test_no_baseline_marker_becomes_none(self) -> None:
+        night = _skin(34.2, -1000.0)
+        assert night.temperature_celsius == pytest.approx(34.2)
+        assert night.deviation_celsius is None
+
+    def test_zero_deviation_is_kept(self) -> None:
+        assert _skin(34.2, 0.0).deviation_celsius == 0.0
+
+    def test_out_of_range_reading_is_dropped(self) -> None:
+        night = _skin(18.0, -9.0)
+        assert night.temperature_celsius is None
+        assert night.deviation_celsius is None
+
+    def test_missing_fields(self) -> None:
+        night = _skin(None, None)
+        assert night.temperature_celsius is None
+        assert night.deviation_celsius is None

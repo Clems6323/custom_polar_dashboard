@@ -213,18 +213,28 @@ def get_hrv_baseline(
         "Fetch the latest data from Polar AccessLink then immediately score the "
         "readiness analytics pipeline (sleep, strain, recovery) over a trailing "
         "window. Returns sync counts and analytics scored-day counts in one response. "
+        "Missed days are caught up automatically; pass start_date (YYYY-MM-DD) to "
+        "fetch older data. "
         "Use this as the standard 'refresh' action before querying any metric tools."
     )
 )
-def sync_and_analyze(ctx: Context, analytics_days: int = 90) -> dict:  # type: ignore[type-arg]
+def sync_and_analyze(
+    ctx: Context,  # type: ignore[type-arg]
+    analytics_days: int = 90,
+    start_date: str | None = None,
+) -> dict:
     """
     Args:
         analytics_days: Trailing days to (re)score after sync (default 90, max 365).
+        start_date:     Oldest date to fetch (YYYY-MM-DD). Defaults to automatic catch-up.
     """
     try:
+        since = date.fromisoformat(start_date) if start_date else None
         conn = ctx.request_context.lifespan_context["conn"]
-        return _run_sync_and_analyze(analytics_days, conn=conn).model_dump(mode="json")
-    except RuntimeError as exc:
+        return _run_sync_and_analyze(analytics_days, conn=conn, since=since).model_dump(
+            mode="json"
+        )
+    except (RuntimeError, ValueError) as exc:
         return {"error": str(exc)}
 
 

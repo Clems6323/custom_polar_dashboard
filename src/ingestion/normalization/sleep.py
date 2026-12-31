@@ -4,17 +4,21 @@ from __future__ import annotations
 
 import logging
 from collections import Counter
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 from domain.models import SleepMetrics, SleepSession
 from domain.models.enums import Provider, SleepStage
 from domain.models.sleep import SleepStageInterval
-from ingestion.normalization.utils import parse_as_utc, utc_offset_minutes_from
+from ingestion.normalization.utils import (
+    parse_as_utc,
+    parse_polar_datetime,
+    utc_offset_minutes_from,
+)
 from ingestion.polar_accesslink.models import PolarSleepData
 
 logger = logging.getLogger(__name__)
 
-# Polar AccessLink v3 hypnogram_5min encoding (5-minute epochs):
+# Polar AccessLink v3 sleep stage encoding (both hypnogram forms):
 #   0 = WAKE          1 = REM
 #   2 = LIGHTER NREM  3 = LIGHT NREM  (both mapped to LIGHT)
 #   4 = DEEP NREM     5 = UNKNOWN (bad skin contact, etc.)
@@ -119,6 +123,80 @@ def _stage_stats_from_hypnogram(raw: str) -> dict[str, float] | None:
     }
 
 
+def _parse_hypnogram_map(
+    hypnogram: dict[str, int],
+    sleep_start_time: str,
+    sleep_end_time: str,
+) -> list[SleepStageInterval]:
+    """Convert a Polar map of stage changes (``"HH:MM" -> code``) into intervals.
+
+    Keys are chronological local clock times in the offset of the sleep start,
+    rounded to the minute. Each stage lasts until the next change and the last
+    one until sleep ends; everything is clamped to the sleep start and end.
+    """
+    start_local = parse_polar_datetime(sleep_start_time)
+    start = parse_as_utc(sleep_start_time)
+    end = parse_as_utc(sleep_end_time)
+
+    changes: list[tuple[datetime, SleepStage]] = []
+    previous: datetime | None = None
+    for key, code in hypnogram.items():
+        clock = datetime.strptime(key, "%H:%M").time()
+        moment = datetime.combine(start_local.date(), clock, tzinfo=start_local.tzinfo)
+        if previous is None:
+            # Rounding can put the first key on either side of midnight
+            moment = min(
+                (moment + timedelta(days=d) for d in (-1, 0, 1)),
+                key=lambda m: abs(m - start_local),
+            )
+        else:
+            moment = datetime.combine(previous.date(), clock, tzinfo=start_local.tzinfo)
+            if moment < previous:
+                moment += timedelta(days=1)
+        previous = moment
+        utc = moment.astimezone(UTC) if moment.tzinfo else moment.replace(tzinfo=UTC)
+        changes.append((utc, _HYPNOGRAM_STAGE_MAP.get(str(code), SleepStage.UNKNOWN)))
+
+    merged: list[tuple[datetime, datetime, SleepStage]] = []
+    for i, (change_time, stage) in enumerate(changes):
+        next_time = changes[i + 1][0] if i + 1 < len(changes) else end
+        lo, hi = max(change_time, start), min(next_time, end)
+        if hi <= lo:
+            continue
+        if merged and merged[-1][2] == stage and merged[-1][1] == lo:
+            merged[-1] = (merged[-1][0], hi, stage)
+        else:
+            merged.append((lo, hi, stage))
+
+    return [
+        SleepStageInterval(
+            start_time=lo, end_time=hi, stage=stage, duration_seconds=(hi - lo).total_seconds()
+        )
+        for lo, hi, stage in merged
+    ]
+
+
+def _stage_stats_from_intervals(
+    intervals: list[SleepStageInterval],
+) -> dict[str, float] | None:
+    """Same keys as ``_stage_stats_from_hypnogram``, summed from intervals."""
+    total = sum(iv.duration_seconds for iv in intervals)
+    if not total:
+        return None
+    stats: dict[str, float] = {}
+    for name, stage in (
+        ("deep", SleepStage.DEEP),
+        ("rem", SleepStage.REM),
+        ("light", SleepStage.LIGHT),
+        ("awake", SleepStage.AWAKE),
+        ("unknown", SleepStage.UNKNOWN),
+    ):
+        seconds = sum(iv.duration_seconds for iv in intervals if iv.stage == stage)
+        stats[f"{name}_s"] = seconds
+        stats[f"{name}_pct"] = round(seconds / total * 100.0, 1)
+    return stats
+
+
 def normalize_sleep(
     polar: PolarSleepData, user_id: str
 ) -> tuple[SleepSession, SleepMetrics]:
@@ -138,12 +216,20 @@ def normalize_sleep(
 
     # --- Stage intervals + percentages ---------------------------------
     # Primary source: API duration fields normalised against their own sum.
-    # Fallback: hypnogram epoch counts (exact 100 % decomposition).
+    # Fallback: the hypnogram (exact 100 % decomposition).
     # Stage intervals for the hypnogram are always parsed when available.
     intervals: list = []
     hypno_stats: dict[str, float] | None = None
 
-    if polar.hypnogram_5min:
+    if polar.hypnogram:
+        try:
+            intervals = _parse_hypnogram_map(
+                polar.hypnogram, polar.sleep_start_time, polar.sleep_end_time
+            )
+            hypno_stats = _stage_stats_from_intervals(intervals)
+        except Exception:
+            logger.warning("Failed to parse hypnogram for %s", session_id, exc_info=True)
+    elif polar.hypnogram_5min:
         try:
             intervals = _parse_hypnogram(polar.hypnogram_5min, start_utc, session_id)
             hypno_stats = _stage_stats_from_hypnogram(polar.hypnogram_5min)

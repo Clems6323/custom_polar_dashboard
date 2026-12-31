@@ -14,6 +14,7 @@ from ui.streamlit.charts.recovery import (
     recovery_score_trend,
     recovery_vs_strain,
     resting_hr_trend,
+    skin_temperature_trend,
 )
 from ui.streamlit.components.metrics import (
     inject_css,
@@ -144,6 +145,15 @@ def render(user_id: str, start: date, end: date) -> None:
                 "No RMSSD data. HRV is sourced from overnight PPI recordings — "
                 "ensure the Polar app has nightly measurement enabled."
             )
+
+    fig = skin_temperature_trend(records)
+    if fig.data:
+        st.plotly_chart(fig, use_container_width=True)
+    else:
+        no_data_card(
+            "No skin temperature deviation in this range. Polar records it only for "
+            "some nights and needs a few of them to build a baseline."
+        )
 
     # Recovery vs strain correlation
     contrib_with_strain = [r for r in records if r.contributors.previous_strain_score is not None]
