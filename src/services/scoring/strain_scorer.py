@@ -19,6 +19,7 @@ class StrainScorer:
 
     Args:
         sessions:     All ActivitySession records that fall on ``record_date``.
+                      Empty when the day is scored from ``daily_load``.
         load_history: Daily training loads for the preceding days (oldest first,
                       ``None`` = rest day / missing).  Must cover at least
                       ``chronic_window`` days for ACWR to be computed.
@@ -34,6 +35,8 @@ class StrainScorer:
         provider: Provider = Provider.POLAR,
         polar_strain: float | None = None,
         polar_tolerance: float | None = None,
+        daily_load: float | None = None,
+        user_id: str | None = None,
     ) -> StrainMetrics:
         """Return a populated StrainMetrics for ``record_date``.
 
@@ -43,8 +46,14 @@ class StrainScorer:
                              primary source for acute_load and ACWR (more accurate than
                              our local rolling window which is limited to the sync window).
             polar_tolerance: Polar 28-day rolling cardio load from /v3/users/cardio-load.
+            daily_load:      Polar daily cardio load, used when there are no sessions.
+            user_id:         Owner of the record, needed when there are no sessions.
         """
-        total_load = daily_training_load(sessions)
+        if sessions:
+            total_load = daily_training_load(sessions)
+            user_id = sessions[0].user_id
+        else:
+            total_load = daily_load or 0.0
 
         # Muscle load — sum when available
         muscle_total: float | None = None
@@ -70,7 +79,7 @@ class StrainScorer:
 
         return StrainMetrics(
             record_date=record_date,
-            user_id=sessions[0].user_id if sessions else "",
+            user_id=user_id or "",
             provider=provider,
             strain_score=round(score, 2),
             cardio_load=round(total_load, 2),

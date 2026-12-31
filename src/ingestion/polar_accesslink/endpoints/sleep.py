@@ -59,12 +59,17 @@ class SleepEndpoint:
         return resp.nights
 
     def get(self, date: str) -> PolarSleepData | None:
-        """Fetch sleep data for a specific date (YYYY-MM-DD)."""
+        """Fetch sleep data for a specific date (YYYY-MM-DD).
+
+        Returns ``None`` when there is no data (404 or empty response); other
+        errors raise.
+        """
         try:
             data = self._client.get(f"/users/sleep/{date}")
-        except Exception:
-            logger.warning("Failed to fetch sleep data for %s", date, exc_info=True)
-            return None
+        except Exception as exc:
+            if _is_404(exc):
+                return None
+            raise
         if data is None:
             return None
         return PolarSleepData(**data)
@@ -100,12 +105,17 @@ class NightlyRechargeEndpoint:
         return resp.recharges
 
     def get(self, date: str) -> PolarNightlyRecharge | None:
-        """Fetch nightly recharge data for a specific date (YYYY-MM-DD)."""
+        """Fetch nightly recharge data for a specific date (YYYY-MM-DD).
+
+        Returns ``None`` when there is no data (404 or empty response); other
+        errors raise.
+        """
         try:
             data = self._client.get(f"/users/nightly-recharge/{date}")
-        except Exception:
-            logger.warning("Failed to fetch recharge data for %s", date, exc_info=True)
-            return None
+        except Exception as exc:
+            if _is_404(exc):
+                return None
+            raise
         if data is None:
             return None
         return PolarNightlyRecharge(**data)

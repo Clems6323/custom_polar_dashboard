@@ -45,14 +45,18 @@ ON CONFLICT (user_id, record_date) DO UPDATE SET
     rmssd_ms                             = EXCLUDED.rmssd_ms,
     sdnn_ms                              = EXCLUDED.sdnn_ms,
     resting_hr_bpm                       = EXCLUDED.resting_hr_bpm,
-    mean_skin_temperature_celsius        = EXCLUDED.mean_skin_temperature_celsius,
+    mean_skin_temperature_celsius        = COALESCE(
+        EXCLUDED.mean_skin_temperature_celsius,
+        recovery_metrics.mean_skin_temperature_celsius),
     hrv_baseline_ms                      = EXCLUDED.hrv_baseline_ms,
     resting_hr_baseline_bpm             = EXCLUDED.resting_hr_baseline_bpm,
     contrib_hrv_z_score                  = EXCLUDED.contrib_hrv_z_score,
     contrib_resting_hr_z_score           = EXCLUDED.contrib_resting_hr_z_score,
     contrib_sleep_score                  = EXCLUDED.contrib_sleep_score,
     contrib_previous_strain_score        = EXCLUDED.contrib_previous_strain_score,
-    contrib_temperature_deviation_celsius = EXCLUDED.contrib_temperature_deviation_celsius,
+    contrib_temperature_deviation_celsius = COALESCE(
+        EXCLUDED.contrib_temperature_deviation_celsius,
+        recovery_metrics.contrib_temperature_deviation_celsius),
     contrib_nightly_recharge_score       = EXCLUDED.contrib_nightly_recharge_score,
     contrib_fitness_load_z_score         = EXCLUDED.contrib_fitness_load_z_score,
     updated_at                           = now()
@@ -101,6 +105,27 @@ class DuckDBRecoveryMetricsRepository:
 
     def upsert(self, metrics: RecoveryMetrics) -> None:
         self._conn.execute(_RECOVERY_UPSERT, _recovery_to_row(metrics))
+
+    def set_skin_temperature(
+        self,
+        user_id: str,
+        record_date: date,
+        temperature_celsius: float | None,
+        deviation_celsius: float | None,
+    ) -> bool:
+        """Set the temperature columns of an existing row; False if there is none."""
+        row = self._conn.execute(
+            """
+            UPDATE recovery_metrics SET
+                mean_skin_temperature_celsius         = ?,
+                contrib_temperature_deviation_celsius = ?,
+                updated_at                            = now()
+            WHERE user_id = ? AND record_date = ?
+            RETURNING user_id
+            """,
+            [temperature_celsius, deviation_celsius, user_id, record_date],
+        ).fetchone()
+        return row is not None
 
     def get(self, user_id: str, record_date: date) -> RecoveryMetrics | None:
         result = self._conn.execute(

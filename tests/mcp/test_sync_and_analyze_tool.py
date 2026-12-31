@@ -36,6 +36,8 @@ def _make_sync_result(**overrides) -> MagicMock:
     r.recharge_nights_synced = overrides.get("recharge_nights_synced", 2)
     r.activity_days_synced = overrides.get("activity_days_synced", 5)
     r.cardio_load_days_synced = overrides.get("cardio_load_days_synced", 5)
+    r.skin_temperature_nights_synced = overrides.get("skin_temperature_nights_synced", 4)
+    r.start_date = overrides.get("start_date", date.today() - timedelta(days=28))
     r.errors = overrides.get("errors", [])
     return r
 
@@ -56,6 +58,7 @@ def _run(
     pipeline_results: dict | None = None,
     token_user_id: int = 42,
     settings=None,
+    since: date | None = None,
 ):
     """Run run_sync_and_analyze() with all external dependencies mocked."""
     sync_result = sync_result or _make_sync_result()
@@ -86,7 +89,7 @@ def _run(
         mock_db.return_value.conn = MagicMock()
         mock_orch.return_value.sync_all.return_value = sync_result
         mock_pl.return_value.run.return_value = pipeline_results
-        return run_sync_and_analyze(analytics_days), mock_orch, mock_pl
+        return run_sync_and_analyze(analytics_days, since=since), mock_orch, mock_pl
 
 
 # ---------------------------------------------------------------------------
@@ -135,13 +138,15 @@ class TestRunSyncAndAnalyzeHappyPath:
     def test_sync_counts_populated(self):
         sr = _make_sync_result(exercises_synced=7, sleep_nights_synced=4,
                                recharge_nights_synced=3, activity_days_synced=10,
-                               cardio_load_days_synced=9)
+                               cardio_load_days_synced=9,
+                               skin_temperature_nights_synced=6)
         result, _, _ = _run(sync_result=sr)
         assert result.exercises_synced == 7
         assert result.sleep_nights_synced == 4
         assert result.recharge_nights_synced == 3
         assert result.activity_days_synced == 10
         assert result.cardio_load_days_synced == 9
+        assert result.skin_temperature_nights_synced == 6
 
     def test_analytics_window_defaults_to_90_days(self):
         result, _, _ = _run()
@@ -154,6 +159,15 @@ class TestRunSyncAndAnalyzeHappyPath:
         mock_pl.return_value.run.assert_called_once_with(
             date.today() - timedelta(days=30), date.today()
         )
+
+    def test_analytics_window_extends_to_older_sync_start(self):
+        older = date.today() - timedelta(days=200)
+        result, mock_orch, mock_pl = _run(
+            sync_result=_make_sync_result(start_date=older), since=older
+        )
+        mock_orch.return_value.sync_all.assert_called_once_with(since=older)
+        mock_pl.return_value.run.assert_called_once_with(older, date.today())
+        assert result.analytics_start == older
 
     def test_days_processed_equals_pipeline_result_length(self):
         days = {date(2025, 11, i): _make_day() for i in range(10, 16)}
@@ -327,7 +341,9 @@ class TestSyncAndAnalyzeServerWrapper:
                    return_value=mock_output) as mock_fn:
             server_fn(ctx=ctx, analytics_days=30)
 
-        mock_fn.assert_called_once_with(30, conn=ctx.request_context.lifespan_context["conn"])
+        mock_fn.assert_called_once_with(
+            30, conn=ctx.request_context.lifespan_context["conn"], since=None
+        )
 
     def test_default_analytics_days_is_90(self):
         from polar_mcp.server import sync_and_analyze as server_fn
@@ -338,4 +354,26 @@ class TestSyncAndAnalyzeServerWrapper:
                    return_value=mock_output) as mock_fn:
             server_fn(ctx=ctx)
 
-        mock_fn.assert_called_once_with(90, conn=ctx.request_context.lifespan_context["conn"])
+        mock_fn.assert_called_once_with(
+            90, conn=ctx.request_context.lifespan_context["conn"], since=None
+        )
+
+    def test_start_date_parsed_and_forwarded(self):
+        from polar_mcp.server import sync_and_analyze as server_fn
+
+        mock_output, _, _ = _run()
+        ctx = _make_ctx()
+        with patch("polar_mcp.server._run_sync_and_analyze",
+                   return_value=mock_output) as mock_fn:
+            server_fn(ctx=ctx, start_date="2025-08-01")
+
+        assert mock_fn.call_args.kwargs["since"] == date(2025, 8, 1)
+
+    def test_invalid_start_date_becomes_error_dict(self):
+        from polar_mcp.server import sync_and_analyze as server_fn
+
+        with patch("polar_mcp.server._run_sync_and_analyze") as mock_fn:
+            result = server_fn(ctx=_make_ctx(), start_date="August")
+
+        assert "error" in result
+        mock_fn.assert_not_called()

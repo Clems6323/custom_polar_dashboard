@@ -77,12 +77,18 @@ with st.sidebar:
     today = date.today()
     preset = st.selectbox(
         "Range preset",
-        ["Last 7 days", "Last 14 days", "Last 30 days", "Last 60 days", "Custom"],
+        [
+            "Last 7 days", "Last 14 days", "Last 30 days", "Last 60 days",
+            "Last 90 days", "Last 180 days", "Custom",
+        ],
         index=2,
         label_visibility="collapsed",
     )
 
-    preset_days = {"Last 7 days": 7, "Last 14 days": 14, "Last 30 days": 30, "Last 60 days": 60}
+    preset_days = {
+        "Last 7 days": 7, "Last 14 days": 14, "Last 30 days": 30, "Last 60 days": 60,
+        "Last 90 days": 90, "Last 180 days": 180,
+    }
     if preset == "Custom":
         start_date = st.date_input("From", value=today - timedelta(days=30))
         end_date = st.date_input("To", value=today)
@@ -126,22 +132,47 @@ with st.sidebar:
             unsafe_allow_html=True,
         )
 
+    # Errors from the last run stay visible across the rerun that follows a sync
+    _problems = st.session_state.get("sync_problems")
+    if _problems:
+        st.error("Last sync had problems:\n\n" + "\n".join(f"- {p}" for p in _problems))
+
     if is_token_available():
-        # --- Sync button ---
-        if st.button("Sync data", use_container_width=True, key="sidebar_sync_btn"):
+        # --- Sync buttons ---
+        _sync_requested = st.button(
+            "Sync data", use_container_width=True, key="sidebar_sync_btn"
+        )
+        _since = None
+        with st.expander("Sync older data"):
+            _from = st.date_input(
+                "Fetch from",
+                value=today - timedelta(days=90),
+                max_value=today,
+                key="sync_since_date",
+            )
+            st.caption("Workouts older than 30 days are not available from Polar.")
+            if st.button("Sync from this date", use_container_width=True, key="sync_older_btn"):
+                _sync_requested, _since = True, _from
+
+        if _sync_requested:
             with st.status("Syncing with Polar…", expanded=True) as _status:
                 try:
-                    _result = run_full_sync(progress_callback=st.write)
+                    _result = run_full_sync(progress_callback=st.write, since=_since)
                     _errs = _result["errors"]
+                    _issues = list(_result["sync_errors"])
+                    if _errs:
+                        _issues.append(f"{_errs} analytics error{'s' if _errs != 1 else ''}")
+                    st.session_state["sync_problems"] = _issues
                     _status.update(
                         label=(
                             f"Sync complete — {_result['exercises']} workouts, "
                             f"{_result['sleep_nights']} nights"
-                            + (f" ({_errs} error{'s' if _errs != 1 else ''})" if _errs else "")
+                            + (" (with errors)" if _issues else "")
                         ),
-                        state="complete" if not _errs else "error",
+                        state="complete" if not _issues else "error",
                     )
                 except Exception as _exc:
+                    st.session_state["sync_problems"] = [f"Sync failed: {_exc}"]
                     _status.update(label=f"Sync failed: {_exc}", state="error")
                     st.exception(_exc)
             st.cache_data.clear()

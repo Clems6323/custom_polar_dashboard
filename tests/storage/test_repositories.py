@@ -427,3 +427,29 @@ class TestCardioLoadRepository:
     def test_list_empty_range(self, db_conn: duckdb.DuckDBPyConnection) -> None:
         repo = DuckDBCardioLoadRepository(db_conn)
         assert repo.list_by_date_range(_UID, date(2024, 1, 1), date(2024, 1, 31)) == []
+
+
+class TestRecoverySkinTemperature:
+    _DAY = date(2025, 11, 10)
+
+    def _record(self) -> RecoveryMetrics:
+        return RecoveryMetrics(
+            user_id="u1", record_date=self._DAY, provider=Provider.POLAR, recovery_score=50.0
+        )
+
+    def test_temperature_survives_a_recharge_resync(
+        self, db_conn: duckdb.DuckDBPyConnection
+    ) -> None:
+        repo = DuckDBRecoveryMetricsRepository(db_conn)
+        repo.upsert(self._record())
+        assert repo.set_skin_temperature("u1", self._DAY, 34.1, 0.0) is True
+
+        repo.upsert(self._record())
+
+        stored = repo.get("u1", self._DAY)
+        assert stored.mean_skin_temperature_celsius == pytest.approx(34.1)
+        assert stored.contributors.temperature_deviation_celsius == 0.0
+
+    def test_missing_row_is_reported(self, db_conn: duckdb.DuckDBPyConnection) -> None:
+        repo = DuckDBRecoveryMetricsRepository(db_conn)
+        assert repo.set_skin_temperature("u1", self._DAY, 34.1, None) is False

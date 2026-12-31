@@ -336,3 +336,41 @@ class TestPipelineErrorIsolation:
 
         assert results[target].recovery_metrics is None
         assert any("recovery scoring failed" in e for e in results[target].errors)
+
+
+class TestPipelineStrainFromDailyLoad:
+    def _cardio(self, db, day: date, load: float) -> DuckDBCardioLoadRepository:
+        repo = DuckDBCardioLoadRepository(db)
+        repo.upsert(_UID, day, load, 60.0, 50.0)
+        return repo
+
+    def test_daily_load_scores_a_day_without_workouts(self, db) -> None:
+        target = date(2024, 5, 10)
+        cardio = self._cardio(db, target, 150.0)
+
+        _pipeline(db, cardio_load_repo=cardio).run(target, target)
+
+        stored = DuckDBStrainMetricsRepository(db).get(_UID, target)
+        assert stored.cardio_load == pytest.approx(150.0)
+        assert stored.strain_score > 0
+        assert stored.session_count == 0
+        assert stored.session_ids == []
+        assert stored.acwr == pytest.approx(1.2)
+
+    def test_workouts_take_priority(self, db) -> None:
+        target = date(2024, 5, 10)
+        DuckDBActivityRepository(db).upsert(_activity_session(target, "act-1", cardio_load=180.0))
+        cardio = self._cardio(db, target, 999.0)
+
+        results = _pipeline(db, cardio_load_repo=cardio).run(target, target)
+
+        assert results[target].strain_metrics.cardio_load == pytest.approx(180.0)
+        assert results[target].strain_metrics.session_count == 1
+
+    def test_rest_day_has_no_strain_row(self, db) -> None:
+        target = date(2024, 5, 10)
+        cardio = self._cardio(db, target, 0.0)
+
+        _pipeline(db, cardio_load_repo=cardio).run(target, target)
+
+        assert DuckDBStrainMetricsRepository(db).get(_UID, target) is None

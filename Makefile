@@ -15,7 +15,7 @@ help:
 	@echo "    dashboard     Start the Streamlit dashboard  (localhost:8501)"
 	@echo "    mcp           Start the MCP server"
 	@echo "    init-db       Initialise / migrate the DuckDB database"
-	@echo "    sync          Run a headless Polar data sync"
+	@echo "    sync          Run a headless Polar data sync (SINCE=YYYY-MM-DD for older data)"
 	@echo "    auth          Run the OAuth2 callback server for token acquisition"
 	@echo "    demo          Seed synthetic data (no Polar account needed)"
 	@echo ""
@@ -60,7 +60,7 @@ init-db:
 	uv run python scripts/init_db.py
 
 sync:
-	uv run python scripts/run_sync.py
+	uv run python scripts/run_sync.py $(if $(SINCE),--since $(SINCE))
 
 auth:
 	uv run python scripts/polar_auth.py

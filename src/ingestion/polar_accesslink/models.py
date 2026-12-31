@@ -130,7 +130,10 @@ class PolarSleepData(BaseModel):
     sleep_rating: int | None = None
     sleep_goal_minutes: int | None = None
 
-    # Hypnogram: each character = 5-min interval. '1'=LIGHT '2'=DEEP '3'=REM '4'=UNKNOWN
+    # Hypnogram: stage changes keyed by local clock time ("HH:MM" -> stage code)
+    #   0=WAKE 1=REM 2/3=LIGHT 4=DEEP 5=UNKNOWN
+    hypnogram: dict[str, int] | None = None
+    # Fallback form: one stage code per 5-min epoch
     hypnogram_5min: str | None = None
 
     # Heart rate samples keyed by offset from midnight ("HH:MM" -> bpm int)
@@ -182,6 +185,17 @@ class PolarNightlyRechargeListResponse(BaseModel):
     """List response from GET /v3/users/nightly-recharge — contains full recharge objects."""
 
     recharges: list[PolarNightlyRecharge] = Field(default_factory=list)
+
+
+class PolarSkinTemperature(BaseModel):
+    """One night from GET /v3/users/biosensing/skintemperature."""
+
+    sleep_date: str = Field(description="Calendar date, e.g. '2024-05-10'")
+    sleep_time_skin_temperature_celsius: float | None = None
+    # -1000.0 when Polar has no baseline yet
+    deviation_from_baseline_celsius: float | None = None
+
+    model_config = {"extra": "ignore"}
 
 
 class PolarHRSample(BaseModel):

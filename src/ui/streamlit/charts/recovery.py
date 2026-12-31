@@ -121,6 +121,40 @@ def hrv_trend(records: list[RecoveryMetrics]) -> go.Figure:
     return fig
 
 
+def skin_temperature_trend(records: list[RecoveryMetrics]) -> go.Figure:
+    """Line chart of skin temperature deviation from baseline.
+
+    Nights without a value are left out rather than drawn as zero.
+    """
+    temp_records = [
+        r for r in records if r.contributors.temperature_deviation_celsius is not None
+    ]
+    if not temp_records:
+        return go.Figure()
+
+    dates = [r.record_date for r in temp_records]
+    values = [r.contributors.temperature_deviation_celsius for r in temp_records]
+
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(
+        x=dates, y=values, mode="lines+markers",
+        line={"color": BLUE, "width": 2}, marker={"size": 6},
+        hovertemplate="<b>%{x}</b><br>Deviation: %{y:+.2f} °C<extra></extra>",
+        name="Skin temp deviation",
+    ))
+    fig.add_hline(y=0, line_dash="dot", line_color=MUTED, line_width=1,
+                  annotation_text="Baseline", annotation_font_size=10,
+                  annotation_font_color=MUTED)
+    fig.update_layout(
+        **PLOTLY_LAYOUT,
+        title="Skin temperature deviation",
+        xaxis=axis(),
+        yaxis=axis(title="°C"),
+        showlegend=False,
+    )
+    return fig
+
+
 def _z_to_pct(z: float | None, *, invert: bool = False) -> float:
     """Map a z-score to a 0-100 contributor value (mirrors the recovery_score formula)."""
     if z is None:
